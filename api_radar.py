@@ -78,8 +78,30 @@ def collect(name):
             if name=="Replicate" and (key.count("/")!=1 or key.split("/")[0] in
                 ("collections","docs","blog","explore","account","pricing","changelog","topics","models","guides")): continue
             add(key,re.sub("<[^>]+>"," ",label))
+        if name=="fal":
+            for match in re.finditer(r"<code[^>]*>([\w.-]+/[\w./-]+)</code>",html):
+                add(match[1],re.sub("<[^>]+>"," ",html[max(0,match.start()-650):match.start()]))
+            try:
+                catalog=get("https://fal.ai/explore/search").text
+                for m in re.finditer(r'["\x27]/models/([\w.-]+/[\w./-]+)["\x27]',catalog):
+                    add(m[1],catalog[m.start():m.end()+650])
+            except requests.RequestException: pass
+        if name in ("fal","WaveSpeed"):
+            try:
+                domain=urlsplit(PREFIX[name]).hostname
+                sitemap=get("https://"+domain+"/sitemap.xml").text
+                maps=re.findall(r"<loc>\s*(https://"+re.escape(domain)+r"/[^<\s]*model[^<\s]*\.xml)\s*</loc>",sitemap)
+                for link in maps[:6]:
+                    sitemap+="\n"+get(link).text
+                keys=re.findall(r"<loc>\s*"+re.escape(PREFIX[name])+r"([\w.-]+/[\w./-]+?)\s*</loc>",sitemap)
+                for key in keys:
+                    key=key.rstrip("/")
+                    if key not in rows and key.split("/")[-1] not in ("api","examples","mcp","playground","schema","logs"):
+                        add(key)
+                if keys: return "公开目录（含站点地图）",rows
+            except requests.RequestException: pass
         if not rows: raise exc
-        return "公开页面（部分）",rows
+        return ("更新日志与搜索页" if name=="fal" else "公开页面（部分）"),rows
 
 def poll(name):
     try: return collect(name)
@@ -92,9 +114,16 @@ def merge(state,name,mode,rows,stamp):
     initial=mode not in db["sources"]
     if initial: db["sources"].append(mode)
     new=[]
+    lookups=0
     for key,item in rows.items():
         if key in db["seen"]: continue
         db["seen"][key]=stamp
+        if not initial and not item["media"] and name in ("fal","WaveSpeed") and mode.startswith("公开目录") and lookups<15:
+            lookups+=1
+            try:
+                page=get(PREFIX[name]+key).text
+                item["media"]=any(MEDIA.search(tag) for tag in re.findall(r'<(?:title|meta [^>]*name="description")[^>]*>[^<]*',page,re.I))
+            except requests.RequestException: pass
         if not initial and item["media"]:
             new.append([name,key,stamp,item["base_usd"]])
     return new
@@ -112,7 +141,7 @@ def main():
     if "notify" in sys.argv:
         if not state["pending"] or now.hour<8 or state["last"]==day: return
         from monitor import feishu
-        lines=["【AI API 雷达】新增视觉与音频候选 %d 条（北京时间）"%len(state["pending"]),
+        lines=["【AI API 雷达】新增 API 候选 %d 条（北京时间）"%len(state["pending"]),
                "目录首次发现，价格、商用及实际可用性待核实。"]
         for name,key,_,price in state["pending"][:5]:
             lines.append(name+" · "+PREFIX[name]+key)
