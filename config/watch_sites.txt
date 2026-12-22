@@ -23,7 +23,3 @@ trendswap 教程 | sitemap | https://trendswap.app/sitemap.xml | /blog/[a-z0-9-]
 kavel.ai 视频模板 | sitemap | https://www.kavel.ai/sitemap.xml | /video/[a-z0-9-]+$
 mitte.ai 模板 | sitemap | https://mitte.ai/sitemap.xml | /app/[a-z0-9-]+$
 animatephoto 特效 | sitemap | https://animatephoto.io/sitemap.xml | /video-effects/[a-z0-9-]+$
-
-# --- 网页小游戏站（新游戏上架）---
-crazygames | sitemap | https://www.crazygames.com/sitemap-index.xml | ^https://www\.crazygames\.com/game/
-poki | sitemap | https://poki.com/en/sitemaps/index.xml | ^https://poki\.com/en/g/

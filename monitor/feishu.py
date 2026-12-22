@@ -1,4 +1,6 @@
 """飞书群机器人推送。没有设置 FEISHU_WEBHOOK 时什么也不做。"""
+from .rules import is_game
+
 import base64
 import hashlib
 import hmac
@@ -37,7 +39,7 @@ ALERT_KINDS = {"新词", "老词二次爆火", "待观察", "新词平台期"}
 PUSH_MIN = int(os.getenv("PUSH_MIN", "250"))        # 新词 / 老词二次爆火：估算每天 ≥ 250 次才推
 PUSH_MIN_EARLY = int(os.getenv("PUSH_MIN_EARLY", "100"))  # 今天刚冒头的：≥ 100 次就推，标 🆕
 PUSH_BIG = int(os.getenv("PUSH_BIG", "1000"))  # 量很大（≥ 1000 次/天）的新词，不管方向一律推
-ALERT_TAGS = {"AI 视频/图片", "AI 工具", "工具站", "小游戏", "AI 相关（词根）",
+ALERT_TAGS = {"AI 视频/图片", "AI 工具", "工具站", "AI 相关（词根）",
               "AI 工具/模型/玩法", "工具站需求"}  # 后两个是旧版标签
 DIGEST_HOURS = 6
 DIGEST_OFFSET = 1  # 时段从北京时间 1 点开始：1、7、13、19（Claude 判断报告在每个时段的 20 分发出）
@@ -69,6 +71,8 @@ def digest(state, now=None):
     items = []
     for kw, r in state["reviewed"].items():
         big = (r.get("est_daily") or 0) >= PUSH_BIG
+        if is_game(kw, r.get("path")):
+            continue
         if kw in sent or r.get("kind") not in ALERT_KINDS or (r.get("tag") not in ALERT_TAGS and not big):
             continue
         if r.get("status") == "已明显回落":
@@ -97,7 +101,7 @@ def digest(state, now=None):
                if r.get("seen_first") else "")
             + f"\n  来源：{' › '.join(r.get('path', []))}"
             f"\n  {trends_link(kw)}")
-    # 早期信号：新注册域名扎堆、Hugging Face 新模型、itch.io 新网页游戏（还没等 Google 趋势确认）
+    # 早期信号：新注册域名扎堆、Hugging Face 新模型（还没等 Google 趋势确认）
     early = early_signals(state)  # 竞品新页面排最前
     if early:
         blocks.append("—— 早期信号（还没经过 Google 趋势确认）——")
@@ -121,7 +125,7 @@ def digest(state, now=None):
         state["digest_slot"], state["digest_at"] = slot, now.isoformat()
 
 
-EARLY_SOURCES = ("竞品新页面", "新注册域名", "Hugging Face", "itch.io 新游戏热门", "TikTok")
+EARLY_SOURCES = ("竞品新页面", "新注册域名", "Hugging Face", "TikTok")
 
 
 def early_signals(state, per_source=8):
@@ -137,6 +141,8 @@ def early_signals(state, per_source=8):
     out, count = [], {}
     for it in data.get("items", []):
         src = it["source"]
+        if is_game(it.get("keyword"), [src, it.get("name")]):
+            continue
         if not src.startswith(EARLY_SOURCES):
             continue
         if src.startswith("TikTok") and "新上榜" not in it.get("note", ""):

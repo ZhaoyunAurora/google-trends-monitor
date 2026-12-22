@@ -77,6 +77,8 @@ class Runner:
             self.client.deadline = self.deadline
         self.state_path = DATA / "state.json"
         self.state = load_json(self.state_path, {"roots": {}, "reviewed": {}, "pending": {}})
+        self.state["pending"] = {k: m for k, m in self.state["pending"].items()
+                                 if not rules.is_game(k, m.get("path"))}
         self.day_path = DATA / "daily" / f"{today()}.json"
         self.day = load_json(self.day_path, {"date": today(), "rising": {}, "expanded": {}, "candidates": {},
                                              "filtered": {}, "runs": []})
@@ -177,6 +179,7 @@ class Runner:
                              f"最新一批是 {last_reg} 注册的；明天 UTC 0 点后再刷新")
         elif isinstance(status.get("nrd"), int):
             self.state["nrd_day"] = today()
+        items = [i for i in items if not rules.is_game(i.get("keyword"), [i["source"], i.get("name")])]
         self.state["signals_at"] = now().isoformat()
         stamp = now().strftime("%Y-%m-%d-%H")
         save_json(DATA / "signals" / f"{stamp}.json", {"at": now().isoformat(), "status": status, "items": items})
@@ -190,7 +193,7 @@ class Runner:
             seen[kw] = today()
             if rules.filter_reason(kw) or self.fresh(kw) or kw in self.state["pending"]:
                 continue
-            # 实时热搜 95% 是新闻、体育、人名：只有词面像 AI / 工具 / 小游戏的才拿去验证，其他只展示
+            # 实时热搜 95% 是新闻、体育、人名：只有词面像 AI / 工具的才拿去验证，其他只展示
             if it["source"].startswith("实时热搜") and not self.useful_tag(kw, [it["source"]]):
                 continue
             # 信号源来的词：放到第 1 层，走快车道去 Google 趋势验证，同样会往下挖它的相关词
@@ -202,16 +205,18 @@ class Runner:
     # ---------- 阶段 1：查词根 ----------
     def learn_roots(self):
         """你反馈「+」的词：它自己和它的来源词（上一层）自动变成轮换词根，保留 30 天。
-        这样新模型名、新玩法会自己长进词根表，能更早看到它的变体（pokesurvivor → pokebonk）。"""
+        这样新模型名、新玩法会自己长进词根表，能更早看到它的变体。"""
         learned = self.state.setdefault("learned_roots", {})
         sources = ("实时热搜", "新注册域名", "竞品新页面", "Hugging Face", "itch.io", "TikTok", "Product Hunt")
         for kw in rules.load_feedback()["like"]:
             path = (self.state["reviewed"].get(kw) or {}).get("path", [])
+            if rules.is_game(kw, path):
+                continue
             for r in [kw] + path[-1:]:
                 if r and not r.startswith(sources) and r not in learned:
                     learned[r] = today()
         cut = (now().date() - dt.timedelta(days=30)).isoformat()
-        self.state["learned_roots"] = {k: v for k, v in learned.items() if v >= cut}
+        self.state["learned_roots"] = {k: v for k, v in learned.items() if v >= cut and not rules.is_game(k, (self.state["reviewed"].get(k) or {}).get("path"))}
         return list(self.state["learned_roots"])
 
     def root_stats(self, days=30):
@@ -233,6 +238,8 @@ class Runner:
         daily, rotate = rules.load_roots()
         drop = set(rules.load_feedback()["root_del"])
         rotate += [r for r in self.learn_roots() if r not in rotate and r not in daily and r not in drop]
+        daily = [r for r in daily if not rules.is_game(r)]
+        rotate = [r for r in rotate if not rules.is_game(r)]
         self.root_set = set(daily) | set(rotate)
         self.root_words = {w for r in self.root_set for w in r.split()}
         last = self.state["roots"]
@@ -285,6 +292,7 @@ class Runner:
             if items is None:
                 continue
             self.state["roots"][root] = now().isoformat()
+            items = [it for it in items if not rules.is_game(it["query"])]
             self.day["rising"][root] = items
             hits = self.take_rising(root, items, [], 1)
             log(f"[词根] {root}: 飙升/上升词 {len(items)} 个，进队列 {hits} 个")
@@ -345,7 +353,7 @@ class Runner:
             res["kind"] = "量太小" if not ratio or (res.get("est_daily") or 0) < MONTH_MIN else "数据不足"
             if ratio == 0:
                 res["note"] = f"热度不到 GPTs 的 1%（每天少于约 {REF_DAILY // 100} 次）"
-        return res, children
+        return res, [c for c in children if not rules.is_game(c["query"])]
 
     def queue_order(self):
         family = self.family_words()
@@ -355,7 +363,7 @@ class Runner:
         def key(kv):
             kw, meta = kv
             # 快车道：连续 2 天以上都出现在上升列表里的词，不管方向先查（例如 pokemon › pokesurvivor 连续上榜却一直排队）
-            # 只给有价值的方向（AI 视频/图片、AI 工具、工具站、小游戏）开快车道，避免新闻、体育连续上榜占位
+            # 只给有价值的方向（AI 视频/图片、AI 工具、工具站）开快车道，避免新闻、体育连续上榜占位
             days = len(seen.get(kw, {}).get("days", []))
             # 方向优先级：AI 视频/图片 > AI 工具 > 工具站 > 小游戏 > ……；同方向里，同一话题的变体靠后、层级浅和涨幅大的靠前
             pri = rules.TAG_PRIORITY.get(rules.tag(kw, meta.get("path", [])), 5)
@@ -375,7 +383,7 @@ class Runner:
             if time.time() > self.deadline:
                 log(f"时间用完，队列里还剩 {len(self.state['pending'])} 个词，下次继续")
                 break
-            # AI 方向优先，但每查 3 个词留 1 个名额给工具站 / 小游戏 / 其他方向，避免它们一直排不上
+            # AI 方向优先，但每查 3 个词留 1 个名额给工具站 / 其他方向，避免它们一直排不上
             kw, meta = queue[0]
             if done % 3 == 2:
                 other = [kv for kv in queue

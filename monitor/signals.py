@@ -175,24 +175,8 @@ def huggingface(limit=40, max_age_days=21):
     return out
 
 
-# ---------------------------------------------------------------- itch.io 网页游戏
-def itch(limit=30):
-    out = []
-    for label, url in (("新游戏热门", "https://itch.io/games/new-and-popular/platform-web.xml"),
-                       ("热门", "https://itch.io/games/platform-web.xml")):
-        root = ET.fromstring(_get(url).content)
-        for item in list(root.iter("item"))[:limit]:
-            title = (item.findtext("plainTitle") or item.findtext("title") or "").strip()
-            link = item.findtext("link") or ""
-            if not title:
-                continue
-            out.append({"source": f"itch.io {label}", "name": title, "keyword": _clean(title),
-                        "url": link, "score": "", "note": "网页可玩"})
-    return out
-
-
 # ---------------------------------------------------------------- Reddit（只展示，交给 Claude 读）
-SUBS = ["aivideo", "StableDiffusion", "ChatGPT", "singularity", "AIArt", "WebGames", "incremental_games",
+SUBS = ["aivideo", "StableDiffusion", "ChatGPT", "singularity", "AIArt",
         "SideProject", "InternetIsBeautiful"]
 
 
@@ -344,7 +328,7 @@ def tiktok():
 # Reddit 拒绝 GitHub 机房的 IP（实测 0 条），先不抓
 # TikTok 创意中心：2026-10-29 实测 GitHub 上接口返回 40101 no permission，无头浏览器也拿不到榜单，先停用
 #（每次失败还要白装 2 分钟浏览器）。代码保留，以后换成付费接口或你自己的 Chrome 再接上。
-SOURCES = {"nrd": nrd, "trending": trending_now, "hf": huggingface, "itch": itch, "producthunt": producthunt}
+SOURCES = {"nrd": nrd, "trending": trending_now, "hf": huggingface, "producthunt": producthunt}
 
 
 def fetch_all(log=print, skip=()):

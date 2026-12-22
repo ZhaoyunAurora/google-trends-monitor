@@ -39,6 +39,8 @@ def rows_for(day, state):
 
 
 def build(day, state):
+    day = {**day, "candidates": {k: c for k, c in day["candidates"].items()
+                                 if not rules.is_game(k, c.get("path"))}}
     rows = rows_for(day, state)
     by_kind = defaultdict(list)
     for r in rows:

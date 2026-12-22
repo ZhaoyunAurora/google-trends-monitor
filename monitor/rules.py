@@ -105,6 +105,8 @@ DOMAIN = re.compile(r"(\.(com|io|ai|net|org|app|co)\b|\bwww\.|\s(io|com)$)", re.
 
 def filter_reason(kw):
     """返回过滤原因；None 表示保留。"""
+    if is_game(kw):
+        return "游戏"
     global ALLOW, FILTERS
     if ALLOW is None:
         ALLOW = {x.lower() for x in _lines("allow.txt")}
@@ -141,10 +143,20 @@ TOOL_WORDS = re.compile(
     r"tester|finder|counter|solver|template|online|tool|app|humanizer|summarizer|transcriber|"
     r"paraphraser|rewriter|resizer|compressor|cropper|merger|splitter|recorder|picker|randomizer|"
     r"spinner|wheel|font|emoji|sticker|wallpaper|coloring|logo|icon)\b", re.I)
-GAME_WORDS = re.compile(
-    r"\b(game|games|roblox|minecraft|fortnite|pokemon|genshin|steam|codes?|tycoon|obby|tier list|"
-    r"wiki|mod|mods|skin|skins|simulator|wordle|puzzle|crossword|speedrun|walkthrough|dlc|"
-    r"release date|early access|demo|build|builds|patch)\b", re.I)
+# 不以 code、guide、browser、merge、skin 等跨领域单词判定游戏。
+GAME_QUERY = re.compile(
+    r"\b(games?|gaming|gameplay|gamers?|videogames?|esports?|roblox|minecraft|fortnite|pok[eé]mon|"
+    r"genshin|nintendo|xbox|playstation|zelda|super mario|steam games?|valorant|league of legends|"
+    r"gta|rpg|mmorpg|roguelike|roguelite|unblocked|multiplayer|tycoon|obby|wordle|crossword|"
+    r"scrabble|tetris|chess|sudoku|solitaire|puzzles?|clicker|arcade|speedrun|walkthrough|"
+    r"tier list|cheat codes?|dlc|pokesurvivor|pokebonk|poki|crazygames|itch\.io|"
+    r"2 player|battle royale|idle runner|gaming simulator)\b|游戏|遊戲", re.I)
+GAME_ROOTS = {"runner", "hack", "mod", "skin", "play", "battle", "parkour", "cheat"}
+
+
+def is_game(kw, path=()):
+    return any(s and (s.lower() in GAME_ROOTS or GAME_QUERY.search(s))
+               for s in [kw, *(path or [])])
 
 
 AI_MEDIA = re.compile(
@@ -153,19 +165,7 @@ AI_MEDIA = re.compile(
     r"veo|kling|seedance|sora|hailuo|pixverse|viggle|higgsfield|nano banana|midjourney|flux|seedream|"
     r"dreamina|vidu|krea|hedra|runway|pika|luma|wan|qwen image|gpt image|grok imagine|imagine|text to|image to)\b",
     re.I)
-# 攻略类意图（不做）：兑换码、wiki、tier list、攻略、mod、皮肤……
-GAME_GUIDE = re.compile(
-    r"\b(codes?|wiki|tier list|walkthrough|mods?|skins?|dlc|patch|release date|builds?|guide|map|trello|discord|"
-    r"cheats?|script|values?|trading)\b", re.I)
-# 游戏名 / 游戏平台：本身不代表攻略意图，从这些词根挖出来的新名字多半是新游戏
-GAME_FRANCHISE = re.compile(
-    r"\b(roblox|minecraft|fortnite|pokemon|pok[eé]|genshin|steam|nintendo|zelda|mario|sonic|"
-    r"game|games|survivor|survivors|rpg|roguelike|roguelite)\b", re.I)
-SMALL_GAME = re.compile(
-    r"\b(game|games|unblocked|io|play|playable|browser|puzzle|clicker|idle|simulator|tycoon|"
-    r"arcade|runner|merge|solitaire|sudoku|quiz|trivia|html5|online game|2 player)\b", re.I)
-
-# 查询顺序：AI 视频/图片 > 其他 AI 工具 > 工具站 > 小游戏 > 从 AI 词根挖出来的其他词 > 其他 > 游戏攻略类
+# 保留旧标签的优先级，兼容历史数据。
 TAG_PRIORITY = {"AI 视频/图片": 0, "AI 工具": 1, "工具站": 2, "小游戏": 3,
                 "AI 相关（词根）": 4, "其他": 5, "游戏攻略": 6}
 
@@ -173,15 +173,9 @@ TAG_PRIORITY = {"AI 视频/图片": 0, "AI 工具": 1, "工具站": 2, "小游�
 def tag(kw, path):
     if AI_WORDS.search(kw):
         return "AI 视频/图片" if AI_MEDIA.search(kw) else "AI 工具"
-    if GAME_GUIDE.search(kw):
-        return "游戏攻略"
-    if SMALL_GAME.search(kw) or GAME_FRANCHISE.search(kw):
-        return "小游戏"
     if TOOL_WORDS.search(kw):
         return "工具站"
     path_text = " ".join(path or [])
     if AI_WORDS.search(path_text):
         return "AI 相关（词根）"
-    if GAME_FRANCHISE.search(path_text) or SMALL_GAME.search(path_text):
-        return "小游戏"  # 从游戏词根挖出来的新名字（例如 pokemon › pokesurvivor），多半是新游戏
     return "其他"
