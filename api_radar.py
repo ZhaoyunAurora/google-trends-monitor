@@ -131,6 +131,59 @@ def merge(state,name,mode,rows,stamp):
 def save(state):
     (ROOT/"state.json").write_text(json.dumps(state,ensure_ascii=False,indent=1,sort_keys=True)+"\n")
 
+def candidate_id(row):
+    return "|".join(row[:3])
+
+def reviewed_digest(state, day, reviews, send):
+    """Send only individually reviewed pending candidates; never link raw history."""
+    if not isinstance(reviews, dict):
+        return False
+    pending = state.get("pending", [])
+    rejected, approved, chosen = set(), [], set()
+    for row in pending:
+        if not isinstance(row, list) or len(row) != 4:
+            continue
+        name, key, stamp, _ = row
+        if not all(isinstance(v, str) for v in (name, key, stamp)):
+            continue
+        if name not in PREFIX or not SAFE.fullmatch(key) or ".." in key or key.startswith("/"):
+            continue
+        cid = candidate_id(row)
+        review = reviews.get(cid)
+        if not isinstance(review, dict):
+            continue
+        if review.get("decision") == "reject":
+            rejected.add(cid)
+            continue
+        summary = review.get("summary")
+        if (review.get("decision") != "approve" or not isinstance(summary, str)
+                or not summary.strip() or re.search(r"https?://|www\.", summary, re.I)):
+            continue
+        if len(approved) < 5 and cid not in chosen:
+            approved.append((name, key, " ".join(summary.split())[:240]))
+            chosen.add(cid)
+
+    # Unreviewed rows and reviewed overflow stay pending for later rounds.
+    sent = set()
+    if approved and state.get("last") != day:
+        lines = [f"【AI API 雷达】审核通过 {len(approved)} 条（北京时间）",
+                 "已核对托管 API 和用途；实际调用与成本仍需测试。"]
+        for name, key, summary in approved:
+            lines.extend([name + " · " + PREFIX[name] + key, summary])
+        if not send("\n".join(lines)):
+            raise RuntimeError("Feishu delivery failed")
+        sent = chosen
+        state["last"] = day
+    remove = rejected | sent
+    if remove:
+        state["pending"] = [
+            r for r in pending
+            if not (isinstance(r, list) and len(r) == 4
+                    and all(isinstance(v, str) for v in r[:3])
+                    and candidate_id(r) in remove)
+        ]
+    return bool(remove)
+
 def main():
     now=dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
     stamp=now.strftime("%Y-%m-%d %H:%M")
@@ -139,16 +192,17 @@ def main():
     path=ROOT/"state.json"
     state=json.loads(path.read_text()) if path.exists() else {"pending":[],"last":day}
     if "notify" in sys.argv:
-        if not state["pending"] or now.hour<8 or state["last"]==day: return
+        if not state.get("pending") or now.hour < 8:
+            return
+        review_path = ROOT / "reviews.json"
+        try:
+            reviews = json.loads(review_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # Fail closed: no reviewed list, no message.
+            return
         from monitor import feishu
-        lines=["【AI API 雷达】新增 API 候选 %d 条（北京时间）"%len(state["pending"]),
-               "目录首次发现，价格、商用及实际可用性待核实。"]
-        for name,key,_,price in state["pending"][:5]:
-            lines.append(name+" · "+PREFIX[name]+key)
-        lines.append(os.environ["REPORT_URL"]+"/history.md")
-        if not feishu.send("\n".join(lines)): raise RuntimeError("Feishu delivery failed")
-        state.update(pending=[],last=day)
-        save(state)
+        if reviewed_digest(state, day, reviews, feishu.send):
+            save(state)
         return
     status=["# API 雷达 · "+stamp+" 北京时间","","平台 | 来源 | 条目 | 新增候选","---|---|---:|---:"]
     failures=0
